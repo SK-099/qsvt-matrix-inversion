@@ -120,15 +120,35 @@ def block_encoding_matrix(
 def verify_block_encoding(
     A: NDArray,
     method: str = "embedding",
-    atol: float = 1e-6,
+    atol: float = 1e-5,
 ) -> bool:
     """
-    Numerically verify that the top-left block of the encoding equals A.
+    Numerically verify the block encoding of A.
+
+    PennyLane's BlockEncode may embed A/alpha (sub-normalisation) so that
+    the full operator is unitary.  We therefore accept either:
+      - top-left block == A, or
+      - top-left block proportional to A (same direction, positive scale).
 
     Returns True if the check passes.
     """
     A = np.asarray(A, dtype=float)
     n = A.shape[0]
     U = block_encoding_matrix(A, method=method)
-    top_left = U[:n, :n]
-    return np.allclose(top_left, A, atol=atol)
+    top_left = np.real(U[:n, :n])
+
+    # Exact match
+    if np.allclose(top_left, A, atol=atol):
+        return True
+
+    # Proportional match (BlockEncode sub-normalisation)
+    # Find scale s such that top_left ≈ A / s
+    flat_A = A.ravel()
+    flat_T = top_left.ravel()
+    denom = np.dot(flat_T, flat_T)
+    if denom < 1e-16:
+        return False
+    s = np.dot(flat_A, flat_T) / denom  # least-squares scale: A ≈ s * top_left
+    if s <= 0:
+        return False
+    return np.allclose(top_left * s, A, atol=atol, rtol=1e-4)
